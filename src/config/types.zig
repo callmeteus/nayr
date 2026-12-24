@@ -13,7 +13,7 @@ const std = @import("std");
 
 /// An authentication credential for a specific registry host.
 pub const AuthEntry = struct {
-    /// Registry base URL, e.g. "//npm.arpa/".
+    /// Registry base URL, e.g. "//npm.svs.e7.dev/".
     host: []const u8,
     /// Bearer token (from `_authToken`).
     token: ?[]const u8 = null,
@@ -59,7 +59,7 @@ pub const Config = struct {
     /// Default registry URL.
     registry: []const u8 = "https://registry.npmjs.org",
 
-    /// Scope → registry URL mappings (e.g. `@lemon` → `http://npm.arpa`).
+    /// Scope → registry URL mappings (e.g. `@lemon` → `https://npm.svs.e7.dev`).
     scoped_registries: std.StringHashMapUnmanaged([]const u8) = .{},
 
     /// Auth credentials keyed by registry host prefix.
@@ -128,7 +128,7 @@ pub const Config = struct {
     ///
     ///   `"registry.npmjs.org"`        - exact host
     ///   `"*.npmjs.org"`               - any npmjs.org subdomain
-    ///   `"npm.arpa*"`                 - private registry prefix
+    ///   `"npm.svs.e7.dev*"`                 - private registry prefix
     ///
     /// `null` (the default) means ALL registries are permitted.
     allowed_registries: ?[]const []const u8 = null,

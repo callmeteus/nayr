@@ -17,7 +17,7 @@ const platform = @import("../util/platform.zig");
 ///
 /// ## Parameters
 /// - `allocator`: Scratch allocator.
-/// - `registry_url`: Base URL of the registry (e.g. `"http://npm.arpa"`).
+/// - `registry_url`: Base URL of the registry (e.g. `"https://npm.svs.e7.dev"`).
 /// - `username`: The npm username.
 /// - `password`: The npm password.
 /// - `email`: The user's email address.
@@ -206,7 +206,7 @@ pub fn removeToken(
 /// Converts a registry URL to the `.npmrc` host key format: `//host/`.
 ///
 /// Examples:
-///   `http://npm.arpa`      → `//npm.arpa/`
+///   `https://npm.svs.e7.dev`      → `//npm.svs.e7.dev/`
 ///   `https://registry.npmjs.org` → `//registry.npmjs.org/`
 fn registryHostKey(allocator: std.mem.Allocator, url: []const u8) ![]const u8 {
     var host = url;

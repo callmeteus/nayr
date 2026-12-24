@@ -320,7 +320,7 @@ fn menuSecurity(
                     }
                 } else {
                     if (idx == reg_add_item) {
-                        const res = try prompts.textInput(allocator, w, theme, "Allowed registry pattern (e.g. registry.npmjs.org, npm.arpa*)", "");
+                        const res = try prompts.textInput(allocator, w, theme, "Allowed registry pattern (e.g. registry.npmjs.org, npm.svs.e7.dev*)", "");
                         switch (res) {
                             .cancelled => continue,
                             .value => |val| {
@@ -493,7 +493,7 @@ fn menuRegistries(
         theme.note(w, "Edit ~/.nayrrc directly to add one:");
         theme.note(w, "");
         theme.note(w, "  [registry.myreg]");
-        theme.note(w, "  url = \"http://npm.arpa\"");
+        theme.note(w, "  url = \"https://npm.svs.e7.dev\"");
         theme.note(w, "  type = \"verdaccio\"");
         theme.note(w, "  scopes = [\"@myorg\"]");
     } else {

@@ -6,11 +6,11 @@
 //!
 //! Usage:
 //!   nayr login                                         - login to default registry
-//!   nayr login --registry http://npm.arpa              - login to a specific registry
-//!   nayr login --registry http://npm.arpa --registry https://npm.pkg.github.com
+//!   nayr login --registry https://npm.svs.e7.dev              - login to a specific registry
+//!   nayr login --registry https://npm.svs.e7.dev --registry https://npm.pkg.github.com
 //!   nayr login --registry private                      - alias from .nayrrc
 //!   nayr login --list                                  - list active sessions
-//!   nayr logout --registry http://npm.arpa
+//!   nayr logout --registry https://npm.svs.e7.dev
 //!   nayr logout --all
 
 const std = @import("std");

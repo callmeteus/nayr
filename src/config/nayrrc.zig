@@ -14,7 +14,7 @@
 //!
 //! ```toml
 //! [registry.private]
-//! url = "http://npm.arpa"
+//! url = "https://npm.svs.e7.dev"
 //! type = "verdaccio"
 //! auto-sync = true
 //!
@@ -28,7 +28,7 @@
 //! # before nayr resolves it.  "0" disables the check.
 //! minimum-package-age = "24h"
 //! # Registries allowed to serve packages (glob patterns, scheme optional).
-//! allowed-registries = ["registry.npmjs.org", "npm.arpa*"]
+//! allowed-registries = ["registry.npmjs.org", "npm.svs.e7.dev*"]
 //! # Git hosts / URL prefixes allowed as git dependencies.
 //! allowed-git-hosts = ["github.com/even7hq/*", "github.com/callmeteus/*"]
 //! ```

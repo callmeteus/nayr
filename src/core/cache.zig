@@ -324,7 +324,7 @@ fn extractTarball(allocator: std.mem.Allocator, data: []const u8, dest_dir: []co
 ///
 /// Strips scheme and trailing slashes:
 ///   `https://registry.npmjs.org` → `registry.npmjs.org`
-///   `http://npm.arpa`            → `npm.arpa`
+///   `https://npm.svs.e7.dev`    → `npm.svs.e7.dev`
 fn registryHost(url: []const u8) []const u8 {
     var rest = url;
     if (std.mem.startsWith(u8, rest, "https://")) rest = rest[8..];
