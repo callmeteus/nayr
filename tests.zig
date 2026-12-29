@@ -17,4 +17,6 @@ comptime {
     _ = @import("tests/integrity_test.zig");
     _ = @import("tests/lifecycle_state_test.zig");
     _ = @import("tests/link_registry_test.zig");
+    _ = @import("tests/help_request_test.zig");
+    _ = @import("tests/check_test.zig");
 }
