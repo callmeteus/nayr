@@ -568,6 +568,9 @@ fn printHelp() void {
     w.print("  {s}{s:<28}{s}{s}{s}{s}\n", .{
         yellow, "--linked <pattern>", reset, dim, "Treat matching packages as linked (`@scope/*` or a name; repeatable)", reset,
     }) catch {};
+    w.print("  {s}{s:<28}{s}{s}{s}{s}\n", .{
+        yellow, "--linked-dir <path>", reset, dim, "Treat the package checkout at <path> as linked and check its runtime dependencies (repeatable)", reset,
+    }) catch {};
 
     w.print("\n", .{}) catch {};
 }

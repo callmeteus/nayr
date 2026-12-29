@@ -372,6 +372,42 @@ if should_run "check"; then
     rm -rf "$tmpd"
 fi
 
+if should_run "check-linked"; then
+    # A package from the link registry is not in the lockfile, but its runtime dependencies are:
+    # `nayr check` reads its checkout and fails once that checkout asks for a range the lockfile lacks
+    tmpd="$(mktemp -d)"
+    _prev_xdg="${XDG_CONFIG_HOME-}"
+    export XDG_CONFIG_HOME="$tmpd/xdg"
+
+    mkdir -p "$tmpd/linked" "$tmpd/app"
+    printf '%s\n' '{"name":"@nayrfixture/linked","version":"1.0.0","dependencies":{"ms":"^2.1.3"}}' > "$tmpd/linked/package.json"
+    printf '%s\n' '{"name":"app","version":"1.0.0","dependencies":{"@nayrfixture/linked":"git+https://example.invalid/linked.git"}}' > "$tmpd/app/package.json"
+
+    nayr_run _out _ec "$tmpd/linked" link
+    nayr_run _out _ec "$tmpd/app" install
+    nayr_run out ec "$tmpd/app" check
+    assert_exit "0" "$ec" "check: lockfile covers the runtime dependencies of a linked package"
+
+    printf '%s\n' '{"name":"@nayrfixture/linked","version":"1.0.0","dependencies":{"ms":"^2.1.3","debug":"^4.3.4"}}' > "$tmpd/linked/package.json"
+
+    nayr_run out ec "$tmpd/app" check
+    assert_exit "1" "$ec" "check: linked package asks for a range the lockfile lacks"
+
+    if echo "$out" | grep -q "out of sync: debug@\^4.3.4 (required by linked @nayrfixture/linked)"; then
+        pass "check: names the linked package that needs the range"
+    else
+        fail "check: names the linked package that needs the range" "got: $out"
+    fi
+
+    if [ -n "$_prev_xdg" ]; then
+        export XDG_CONFIG_HOME="$_prev_xdg"
+    else
+        unset XDG_CONFIG_HOME
+    fi
+
+    rm -rf "$tmpd"
+fi
+
 if should_run "install-yarn-parity" && [ "$SKIP_YARN" = "0" ]; then
     tmpd_nayr="$(mktemp -d)"
     tmpd_yarn="$(mktemp -d)"

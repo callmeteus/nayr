@@ -30,6 +30,10 @@ pub const CheckOptions = struct {
     /// Extra package-name patterns treated as linked, like entries of the global link registry.
     /// `nayr check --linked` sets them where the registry is absent (CI); see `util/link_pattern.zig`.
     linked_patterns: []const []const u8 = &.{},
+    /// Absolute checkout folders of packages treated as linked, like entries of the global link registry
+    /// but given on the command line (`nayr check --linked-dir`). Unlike `linked_patterns`, nayr can read
+    /// their package.json, so `nayr check` also checks the runtime dependencies they bring into the lockfile.
+    linked_dirs: []const []const u8 = &.{},
     command: CheckCommand = .frozen_install,
 };
 
@@ -59,6 +63,11 @@ pub const FrozenLockfile = struct {
                 allocator.free(kv.value_ptr.*);
             }
             links_map.deinit(allocator);
+        }
+
+        // Checkouts given on the command line join the registry and win over an entry with the same name
+        for (opts.linked_dirs) |dir| {
+            try putLinkedDir(allocator, &links_map, dir, writer);
         }
 
         const root_manifest_path = try std.fs.path.join(allocator, &.{ root_dir, "package.json" });
@@ -135,6 +144,19 @@ pub const FrozenLockfile = struct {
         try checkManifestDeps(allocator, lock, root_manifest, overrides, workspace_names, links_map, opts, writer);
         for (workspaces) |*ws| {
             try checkManifestDeps(allocator, lock, &ws.manifest, overrides, workspace_names, links_map, opts, writer);
+        }
+
+        // Install writes the runtime dependencies of a linked package into this lockfile, so a range the linked
+        // checkout raised later is out of sync too. Only `nayr check` reads those manifests here: a frozen
+        // install resolves them anyway and gets the same answer from `assertUnchanged`.
+        if (opts.command == .check) {
+            var visited = std.StringHashMapUnmanaged(void){};
+            defer visited.deinit(allocator);
+
+            try checkLinkedDependencies(allocator, lock, root_manifest, overrides, workspace_names, links_map, opts, &visited, writer);
+            for (workspaces) |*ws| {
+                try checkLinkedDependencies(allocator, lock, &ws.manifest, overrides, workspace_names, links_map, opts, &visited, writer);
+            }
         }
     }
 
@@ -231,6 +253,201 @@ fn checkManifestDeps(
                 return error.FrozenLockfileChanged;
             }
         }
+    }
+}
+
+/// Checks the linked packages a manifest depends on, for the ones whose checkout folder is known.
+///
+/// Packages matched only by a `--linked` pattern have no folder and stay skipped.
+///
+/// @param allocator Scratch allocator for manifests and messages.
+/// @param lock Existing lockfile.
+/// @param manifest Consumer manifest (root or workspace).
+/// @param overrides Root `resolutions` field entries.
+/// @param workspace_names Names of workspace packages in this repo.
+/// @param links_map Link registry plus `--linked-dir` checkouts: package name to folder.
+/// @param opts Check options; `production` and `ignore_optional` pick the dependency maps.
+/// @param visited Linked package names already checked in this run.
+/// @param writer Output sink.
+/// @returns Nothing, or `error.FrozenLockfileChanged` when a linked package needs a range the lockfile lacks.
+fn checkLinkedDependencies(
+    allocator: std.mem.Allocator,
+    lock: *const Lockfile,
+    manifest: *const PackageJson,
+    overrides: *const std.StringHashMapUnmanaged([]const u8),
+    workspace_names: *const std.StringHashMapUnmanaged(void),
+    links_map: *const std.StringHashMapUnmanaged([]const u8),
+    opts: CheckOptions,
+    visited: *std.StringHashMapUnmanaged(void),
+    writer: output.Writer,
+) !void {
+    const dep_maps = [_]struct {
+        map: *const std.StringHashMapUnmanaged([]const u8),
+        skip: bool,
+    }{
+        .{ .map = &manifest.dev_dependencies, .skip = opts.production },
+        .{ .map = &manifest.dependencies, .skip = false },
+        .{ .map = &manifest.optional_dependencies, .skip = opts.ignore_optional },
+    };
+
+    for (dep_maps) |dm| {
+        if (dm.skip) continue;
+        var it = dm.map.iterator();
+        while (it.next()) |kv| {
+            const name = kv.key_ptr.*;
+
+            // A workspace member wins over a link, as in the resolver
+            if (workspace_names.contains(name)) continue;
+
+            if (links_map.getEntry(name)) |entry| {
+                try checkLinkedPackage(allocator, lock, entry.key_ptr.*, entry.value_ptr.*, overrides, workspace_names, links_map, opts, visited, writer);
+            }
+        }
+    }
+}
+
+/// Checks that the lockfile has every runtime dependency range of one linked checkout.
+///
+/// Mirrors what install writes for a linked package: its `dependencies` and `optionalDependencies`,
+/// never its `devDependencies`, with root `resolutions` applied. A linked dependency of a linked
+/// package is walked the same way instead of being looked up in the lockfile.
+///
+/// @param allocator Scratch allocator for the manifest and messages.
+/// @param lock Existing lockfile.
+/// @param name Linked package name; a key of `links_map`, so it outlives the walk.
+/// @param dir Checkout folder of that package.
+/// @param overrides Root `resolutions` field entries.
+/// @param workspace_names Names of workspace packages in this repo.
+/// @param links_map Link registry plus `--linked-dir` checkouts: package name to folder.
+/// @param opts Check options; `ignore_optional` skips `optionalDependencies`.
+/// @param visited Linked package names already checked in this run.
+/// @param writer Output sink.
+/// @returns Nothing, or `error.FrozenLockfileChanged` naming the first missing range.
+fn checkLinkedPackage(
+    allocator: std.mem.Allocator,
+    lock: *const Lockfile,
+    name: []const u8,
+    dir: []const u8,
+    overrides: *const std.StringHashMapUnmanaged([]const u8),
+    workspace_names: *const std.StringHashMapUnmanaged(void),
+    links_map: *const std.StringHashMapUnmanaged([]const u8),
+    opts: CheckOptions,
+    visited: *std.StringHashMapUnmanaged(void),
+    writer: output.Writer,
+) anyerror!void {
+    // A package linked from several places, or two linked packages that depend on each other, is read once
+    const seen = try visited.getOrPut(allocator, name);
+    if (seen.found_existing) return;
+
+    const manifest_path = try std.fs.path.join(allocator, &.{ dir, "package.json" });
+    defer allocator.free(manifest_path);
+
+    var manifest = json_util.parseFile(allocator, manifest_path) catch |err| {
+        // A registry entry whose checkout is gone: install resolves it with no dependencies too
+        const msg = try std.fmt.allocPrint(
+            allocator,
+            "linked {s} has no readable package.json in {s} ({s}); its dependencies are not checked",
+            .{ name, dir, @errorName(err) },
+        );
+        defer allocator.free(msg);
+        writer.emit(.{ .warning = msg });
+        return;
+    };
+    defer manifest.deinit(allocator);
+
+    const debug_msg = try std.fmt.allocPrint(
+        allocator,
+        "checking the runtime dependencies of linked {s} in {s} ({d} dependencies, {d} optional)",
+        .{ name, dir, manifest.dependencies.count(), manifest.optional_dependencies.count() },
+    );
+    defer allocator.free(debug_msg);
+    writer.emit(.{ .debug = debug_msg });
+
+    const dep_maps = [_]struct {
+        map: *const std.StringHashMapUnmanaged([]const u8),
+        skip: bool,
+    }{
+        .{ .map = &manifest.dependencies, .skip = false },
+        .{ .map = &manifest.optional_dependencies, .skip = opts.ignore_optional },
+    };
+
+    for (dep_maps) |dm| {
+        if (dm.skip) continue;
+        var it = dm.map.iterator();
+        while (it.next()) |kv| {
+            const dep = kv.key_ptr.*;
+            const range = overrides.get(dep) orelse kv.value_ptr.*;
+
+            if (workspace_names.contains(dep)) continue;
+            if (isWorkspaceRange(range)) continue;
+
+            // A linked dependency never reaches the lockfile itself; its own dependencies do
+            if (links_map.getEntry(dep)) |entry| {
+                try checkLinkedPackage(allocator, lock, entry.key_ptr.*, entry.value_ptr.*, overrides, workspace_names, links_map, opts, visited, writer);
+                continue;
+            }
+
+            if (link_pattern.matchesAny(dep, opts.linked_patterns)) continue;
+
+            const pattern = try std.fmt.allocPrint(allocator, "{s}@{s}", .{ dep, range });
+            defer allocator.free(pattern);
+
+            if (lock.get(pattern) == null) {
+                const hint = try std.fmt.allocPrint(allocator, "{s} (required by linked {s})", .{ pattern, name });
+                defer allocator.free(hint);
+                try emitErrorFor(allocator, writer, hint, opts.command);
+                return error.FrozenLockfileChanged;
+            }
+        }
+    }
+}
+
+/// Adds a package checkout to the link map under the name its package.json declares.
+///
+/// @param allocator Owns the key and the value put in the map.
+/// @param links_map Link map; an entry with the same name is replaced.
+/// @param dir Absolute checkout folder.
+/// @param writer Output sink for the debug and error lines.
+/// @returns Nothing, or `error.InvalidArgument` when the folder has no package.json with a name.
+fn putLinkedDir(
+    allocator: std.mem.Allocator,
+    links_map: *std.StringHashMapUnmanaged([]const u8),
+    dir: []const u8,
+    writer: output.Writer,
+) !void {
+    const manifest_path = try std.fs.path.join(allocator, &.{ dir, "package.json" });
+    defer allocator.free(manifest_path);
+
+    var manifest = json_util.parseFile(allocator, manifest_path) catch |err| {
+        const msg = try std.fmt.allocPrint(allocator, "--linked-dir {s}: cannot read package.json ({s})", .{ dir, @errorName(err) });
+        defer allocator.free(msg);
+        writer.emit(.{ .err = msg });
+        return error.InvalidArgument;
+    };
+    defer manifest.deinit(allocator);
+
+    const name = manifest.name orelse {
+        const msg = try std.fmt.allocPrint(allocator, "--linked-dir {s}: package.json has no name", .{dir});
+        defer allocator.free(msg);
+        writer.emit(.{ .err = msg });
+        return error.InvalidArgument;
+    };
+
+    const debug_msg = try std.fmt.allocPrint(allocator, "--linked-dir: {s} is linked from {s}", .{ name, dir });
+    defer allocator.free(debug_msg);
+    writer.emit(.{ .debug = debug_msg });
+
+    // Nothing may fail after the map owns the strings, or the errdefers below would free them under it
+    const value = try allocator.dupe(u8, dir);
+    errdefer allocator.free(value);
+
+    if (links_map.getPtr(name)) |existing| {
+        allocator.free(existing.*);
+        existing.* = value;
+    } else {
+        const key = try allocator.dupe(u8, name);
+        errdefer allocator.free(key);
+        try links_map.put(allocator, key, value);
     }
 }
 
