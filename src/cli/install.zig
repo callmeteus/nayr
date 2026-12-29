@@ -21,6 +21,7 @@ const platform = @import("../util/platform.zig");
 const output = @import("../util/output.zig");
 const config_types = @import("../config/types.zig");
 const link_cmd = @import("link.zig");
+const link_pattern = @import("../util/link_pattern.zig");
 const Config = config_types.Config;
 
 // ============================================================================
@@ -97,7 +98,7 @@ pub fn run(
             var manifest = manifest_val;
             defer manifest.deinit(allocator);
             if (manifest.name) |name| {
-                if (matchesAutoLinkPattern(name, config.auto_link_patterns)) {
+                if (link_pattern.matchesAny(name, config.auto_link_patterns)) {
                     link_cmd.registerPackage(allocator, name, cwd, writer) catch {};
                 }
             }
@@ -118,7 +119,7 @@ pub fn run(
         }
         for (workspaces_early) |ws| {
             const ws_name = ws.manifest.name orelse continue;
-            if (matchesAutoLinkPattern(ws_name, config.auto_link_patterns)) {
+            if (link_pattern.matchesAny(ws_name, config.auto_link_patterns)) {
                 link_cmd.registerPackage(allocator, ws_name, ws.path, writer) catch {};
             }
         }
@@ -351,29 +352,6 @@ pub fn run(
     );
     defer allocator.free(summary);
     writer.emit(.{ .done = .{ .elapsed_ms = elapsed, .summary = summary } });
-}
-
-// ============================================================================
-// Helpers
-// ============================================================================
-
-/// Returns true when `pkg_name` matches any of the auto-link glob patterns.
-///
-/// Supported pattern forms:
-///   `@scope/*`  - matches any package under that scope
-///   `@scope/x`  - exact match (degenerate case, same as a literal name)
-fn matchesAutoLinkPattern(pkg_name: []const u8, patterns: []const []const u8) bool {
-    for (patterns) |pat| {
-        // Wildcard: "@scope/*" matches any "@scope/<anything>"
-        if (std.mem.endsWith(u8, pat, "/*")) {
-            const prefix = pat[0 .. pat.len - 1]; // "@scope/"
-            if (std.mem.startsWith(u8, pkg_name, prefix)) return true;
-        } else {
-            // Exact match.
-            if (std.mem.eql(u8, pkg_name, pat)) return true;
-        }
-    }
-    return false;
 }
 
 // ============================================================================
