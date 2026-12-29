@@ -272,20 +272,38 @@ pub fn applyRegisteredLinks(
 // Internal helpers
 // ============================================================================
 
+/// What a registration does when the package is already registered to another directory.
+pub const RegisterMode = enum {
+    /// `nayr link`: the user asked for this directory, so it takes the registration over.
+    replace,
+    /// Auto-link in `nayr install`: a clone, worktree or copy of the package must not take
+    /// over the registration every other repo links to. Only a registration that no longer
+    /// resolves to this package (deleted or reused directory) is replaced.
+    keep_existing,
+};
+
 /// Registers `cwd` as a global link for the package named `name`.
 ///
 /// Called both by `nayr link` (interactive) and by the auto-link logic in
 /// `nayr install` when the package name matches a `[links]` glob in `.nayrrc`.
+///
+/// @param allocator Scratch allocator.
+/// @param name Package name to register.
+/// @param cwd Directory that holds the package.
+/// @param mode Whether an existing registration elsewhere is replaced or kept.
+/// @param writer Output sink.
+/// @returns Nothing.
 pub fn registerPackage(
     allocator: std.mem.Allocator,
     name: []const u8,
     cwd: []const u8,
+    mode: RegisterMode,
     writer: output.Writer,
 ) !void {
     const links_dir = try platform.getLinksDir(allocator);
     defer allocator.free(links_dir);
     try fs_util.mkdirAllRecursive(allocator, links_dir);
-    try registerNamedPackage(allocator, name, cwd, links_dir, writer);
+    try registerNamedPackage(allocator, name, cwd, links_dir, mode, writer);
 }
 
 fn registerCurrentPackage(
@@ -304,7 +322,7 @@ fn registerCurrentPackage(
 
     // Register the root package (if it has a name).
     if (manifest.name) |name| {
-        try registerNamedPackage(allocator, name, cwd, links_dir, writer);
+        try registerNamedPackage(allocator, name, cwd, links_dir, .replace, writer);
     }
 
     // Also register every workspace package so that consumers in any other
@@ -322,15 +340,25 @@ fn registerCurrentPackage(
     }
     for (workspaces) |ws| {
         const ws_name = ws.manifest.name orelse continue;
-        try registerNamedPackage(allocator, ws_name, ws.path, links_dir, writer);
+        try registerNamedPackage(allocator, ws_name, ws.path, links_dir, .replace, writer);
     }
 }
 
-fn registerNamedPackage(
+/// Points `<links_dir>/<name>` at `cwd`.
+///
+/// @param allocator Scratch allocator.
+/// @param name Package name to register.
+/// @param cwd Directory that holds the package.
+/// @param links_dir Global links directory (`~/.nayr/links`, or a temp dir in tests).
+/// @param mode Whether an existing registration elsewhere is replaced or kept.
+/// @param writer Output sink.
+/// @returns Nothing.
+pub fn registerNamedPackage(
     allocator: std.mem.Allocator,
     name: []const u8,
     cwd: []const u8,
     links_dir: []const u8,
+    mode: RegisterMode,
     writer: output.Writer,
 ) !void {
     if (platform.isNodeModulesPath(cwd)) {
@@ -361,6 +389,18 @@ fn registerNamedPackage(
         if (std.mem.eql(u8, existing, cwd)) {
             return;
         }
+
+        // Another checkout of this package owns the registration: an install here leaves it alone
+        if (mode == .keep_existing and directoryHoldsPackage(allocator, existing, name)) {
+            const msg = try std.fmt.allocPrint(
+                allocator,
+                "kept {s} → {s}; run `nayr link` in {s} to register this copy instead",
+                .{ name, existing, cwd },
+            );
+            defer allocator.free(msg);
+            writer.emit(.{ .info = msg });
+            return;
+        }
     } else |_| {}
 
     std.fs.deleteFileAbsolute(link_path) catch {};
@@ -370,6 +410,25 @@ fn registerNamedPackage(
     const msg = try std.fmt.allocPrint(allocator, "registered: {s} → {s}", .{ name, cwd });
     defer allocator.free(msg);
     writer.emit(.{ .info = msg });
+}
+
+/// Tells whether a registered directory still holds the package registered under `name`.
+///
+/// @param allocator Scratch allocator.
+/// @param dir Directory the registration points at.
+/// @param name Package name the registration is for.
+/// @returns True when `dir/package.json` exists and declares that name.
+fn directoryHoldsPackage(allocator: std.mem.Allocator, dir: []const u8, name: []const u8) bool {
+    const manifest_path = std.fs.path.join(allocator, &.{ dir, "package.json" }) catch return false;
+    defer allocator.free(manifest_path);
+
+    // A deleted directory, or one without a package.json, no longer serves the package
+    var manifest = json_util.parseFile(allocator, manifest_path) catch return false;
+    defer manifest.deinit(allocator);
+
+    const declared = manifest.name orelse return false;
+
+    return std.mem.eql(u8, declared, name);
 }
 
 fn linkPackageIntoNodeModules(

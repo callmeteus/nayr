@@ -92,6 +92,9 @@ pub fn run(
 
     // Auto-register this package (and its workspace packages) as global links
     // if their names match any pattern in `.nayrrc [links]`.
+    // A registration that already points at another checkout of the package is
+    // kept (`.keep_existing`): installing in a worktree or a copy must not move
+    // the link every other repo resolves. `nayr link` still moves it on purpose.
     if (config.auto_link_patterns.len > 0) {
         // Root package.
         if (json_util.parseFile(allocator, pkg_json_path)) |manifest_val| {
@@ -99,7 +102,7 @@ pub fn run(
             defer manifest.deinit(allocator);
             if (manifest.name) |name| {
                 if (link_pattern.matchesAny(name, config.auto_link_patterns)) {
-                    link_cmd.registerPackage(allocator, name, cwd, writer) catch {};
+                    link_cmd.registerPackage(allocator, name, cwd, .keep_existing, writer) catch {};
                 }
             }
         } else |_| {}
@@ -120,7 +123,7 @@ pub fn run(
         for (workspaces_early) |ws| {
             const ws_name = ws.manifest.name orelse continue;
             if (link_pattern.matchesAny(ws_name, config.auto_link_patterns)) {
-                link_cmd.registerPackage(allocator, ws_name, ws.path, writer) catch {};
+                link_cmd.registerPackage(allocator, ws_name, ws.path, .keep_existing, writer) catch {};
             }
         }
     }
