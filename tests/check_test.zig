@@ -169,3 +169,140 @@ test "frozen install keeps its own wording for a missing dependency" {
     );
     try std.testing.expect(rec.saw("nayr was run with `--frozen-lockfile`"));
 }
+
+/// Writes a package.json for a linked checkout at `sub_path` inside the temp dir and returns its absolute path.
+fn makeLinkedCheckout(allocator: std.mem.Allocator, tmp: *std.testing.TmpDir, sub_path: []const u8, manifest: []const u8) ![]const u8 {
+    try tmp.dir.makePath(sub_path);
+
+    const manifest_path = try std.fs.path.join(allocator, &.{ sub_path, "package.json" });
+    defer allocator.free(manifest_path);
+    try tmp.dir.writeFile(.{ .sub_path = manifest_path, .data = manifest });
+
+    return tmp.dir.realpathAlloc(allocator, sub_path);
+}
+
+test "check: --linked-dir passes when the lockfile covers the runtime dependencies of the linked checkout" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try makeProject(allocator, &tmp, LOCK_WITH_MS);
+    defer allocator.free(root);
+    const linked = try makeLinkedCheckout(allocator, &tmp, "checkouts/linked",
+        \\{"name":"@nayrfixture/linked","version":"1.0.0","dependencies":{"ms":"^2.1.3"},"devDependencies":{"@nayrfixture/dev-only":"^1.0.0"}}
+    );
+    defer allocator.free(linked);
+    var rec = Recorder.init(allocator);
+    defer rec.deinit();
+
+    // A devDependency of the linked package never reaches the consumer's lockfile
+    try check_cmd.run(allocator, &.{ "--linked-dir", "checkouts/linked" }, root, rec.writer());
+
+    try std.testing.expect(rec.saw("covers every dependency"));
+}
+
+test "check: --linked-dir fails naming the range of the linked checkout that the lockfile lacks" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try makeProject(allocator, &tmp, LOCK_WITH_MS);
+    defer allocator.free(root);
+    const linked = try makeLinkedCheckout(allocator, &tmp, "checkouts/linked",
+        \\{"name":"@nayrfixture/linked","version":"1.0.0","dependencies":{"ms":"^2.1.3"},"optionalDependencies":{"@nayrfixture/transitive":"^1.0.0"}}
+    );
+    defer allocator.free(linked);
+    var rec = Recorder.init(allocator);
+    defer rec.deinit();
+
+    const arg = try std.fmt.allocPrint(allocator, "--linked-dir={s}", .{linked});
+    defer allocator.free(arg);
+
+    try std.testing.expectError(error.LockfileOutOfSync, check_cmd.run(allocator, &.{arg}, root, rec.writer()));
+    try std.testing.expect(rec.saw("out of sync: @nayrfixture/transitive@^1.0.0 (required by linked @nayrfixture/linked)"));
+}
+
+test "check: walks a linked dependency of a linked checkout once, even when they depend on each other" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try makeProject(allocator, &tmp, LOCK_WITH_MS);
+    defer allocator.free(root);
+    const outer = try makeLinkedCheckout(allocator, &tmp, "checkouts/linked",
+        \\{"name":"@nayrfixture/linked","version":"1.0.0","dependencies":{"@nayrfixture/inner":"git+https://example.invalid/inner.git"}}
+    );
+    defer allocator.free(outer);
+    const inner = try makeLinkedCheckout(allocator, &tmp, "checkouts/inner",
+        \\{"name":"@nayrfixture/inner","version":"1.0.0","dependencies":{"@nayrfixture/linked":"git+https://example.invalid/linked.git","@nayrfixture/deep":"^3.0.0"}}
+    );
+    defer allocator.free(inner);
+    var rec = Recorder.init(allocator);
+    defer rec.deinit();
+
+    try std.testing.expectError(
+        error.LockfileOutOfSync,
+        check_cmd.run(allocator, &.{ "--linked-dir", "checkouts/linked", "--linked-dir", "checkouts/inner" }, root, rec.writer()),
+    );
+    try std.testing.expect(rec.saw("out of sync: @nayrfixture/deep@^3.0.0 (required by linked @nayrfixture/inner)"));
+}
+
+test "check: root resolutions apply to the ranges of a linked checkout" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{
+        .sub_path = "package.json",
+        .data =
+        \\{"name":"fixture","version":"1.0.0","dependencies":{"@nayrfixture/linked":"git+https://example.invalid/linked.git"},"resolutions":{"ms":"2.1.3"}}
+        ,
+    });
+    try tmp.dir.writeFile(.{ .sub_path = "nayr.lock", .data = LOCK_WITH_MS });
+    const root = try tmp.dir.realpathAlloc(allocator, ".");
+    defer allocator.free(root);
+    const linked = try makeLinkedCheckout(allocator, &tmp, "checkouts/linked",
+        \\{"name":"@nayrfixture/linked","version":"1.0.0","dependencies":{"ms":"^2.0.0"}}
+    );
+    defer allocator.free(linked);
+    var rec = Recorder.init(allocator);
+    defer rec.deinit();
+
+    // `ms@^2.0.0` is not in the lockfile, but the resolution turns it into `ms@2.1.3`, which is
+    try check_cmd.run(allocator, &.{ "--linked-dir", "checkouts/linked" }, root, rec.writer());
+
+    try std.testing.expect(rec.saw("covers every dependency"));
+}
+
+test "check: rejects a --linked-dir without folder or without a named package.json" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try makeProject(allocator, &tmp, LOCK_WITH_MS);
+    defer allocator.free(root);
+    const nameless = try makeLinkedCheckout(allocator, &tmp, "checkouts/nameless",
+        \\{"version":"1.0.0"}
+    );
+    defer allocator.free(nameless);
+    var rec = Recorder.init(allocator);
+    defer rec.deinit();
+
+    try std.testing.expectError(error.InvalidArgument, check_cmd.run(allocator, &.{"--linked-dir"}, root, rec.writer()));
+    try std.testing.expectError(error.InvalidArgument, check_cmd.run(allocator, &.{ "--linked-dir", "checkouts/missing" }, root, rec.writer()));
+    try std.testing.expectError(error.InvalidArgument, check_cmd.run(allocator, &.{ "--linked-dir", "checkouts/nameless" }, root, rec.writer()));
+    try std.testing.expect(rec.saw("cannot read package.json"));
+    try std.testing.expect(rec.saw("package.json has no name"));
+}
+
+test "frozen install does not read the manifests of linked checkouts" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try makeProject(allocator, &tmp, LOCK_WITH_MS);
+    defer allocator.free(root);
+    const linked = try makeLinkedCheckout(allocator, &tmp, "checkouts/linked",
+        \\{"name":"@nayrfixture/linked","version":"1.0.0","dependencies":{"@nayrfixture/transitive":"^1.0.0"}}
+    );
+    defer allocator.free(linked);
+    var rec = Recorder.init(allocator);
+    defer rec.deinit();
+
+    // The resolver reads them after this check, and `assertUnchanged` reports the drift there
+    try frozen_lockfile.FrozenLockfile.validateManifests(allocator, root, .{ .linked_dirs = &.{linked} }, rec.writer());
+}
