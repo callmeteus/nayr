@@ -264,7 +264,7 @@ fn loadExistingLockfile(allocator: std.mem.Allocator, root_dir: []const u8) !Loc
     } else |_| {}
 
     if (std.fs.accessAbsolute(yarn_lock_path, .{})) |_| {
-        return try yarn_v1.parseFile(allocator, yarn_lock_path);
+        return yarn_v1.parseFile(allocator, yarn_lock_path);
     } else |_| {}
 
     return Lockfile.init();

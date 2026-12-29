@@ -83,10 +83,10 @@ fn resolveUserCwd(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
     if (std.fs.path.isAbsolute(path)) {
         var dir = try std.fs.openDirAbsolute(path, .{});
         defer dir.close();
-        return try dir.realpathAlloc(allocator, ".");
+        return dir.realpathAlloc(allocator, ".");
     }
 
-    return try std.fs.cwd().realpathAlloc(allocator, path);
+    return std.fs.cwd().realpathAlloc(allocator, path);
 }
 
 // ============================================================================
