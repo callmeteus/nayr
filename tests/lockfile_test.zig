@@ -144,6 +144,72 @@ test "nayr format: git patterns survive a write and parse round-trip" {
     try std.testing.expect(again.get("@lemon/debug@git+https://github.com/even7hq/lemon-debug.git") != null);
 }
 
+/// Parses `src`, writes it with `writeFile` and returns the written bytes.
+///
+/// @param allocator Owns the returned bytes.
+/// @param src nayr.lock text to parse.
+/// @returns The file `writeFile` produced.
+fn writeParsed(allocator: std.mem.Allocator, src: []const u8) ![]u8 {
+    var lock = try nayr_fmt.parseSlice(allocator, src);
+    defer lock.deinit(allocator);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realpathAlloc(allocator, ".");
+    defer allocator.free(dir);
+    const path = try std.fs.path.join(allocator, &.{ dir, "nayr.lock" });
+    defer allocator.free(path);
+
+    try nayr_fmt.writeFile(&lock, path, allocator);
+
+    return std.fs.cwd().readFileAlloc(allocator, path, 1 << 20);
+}
+
+test "nayr format: header patterns and entries are written in the same order whatever the input order" {
+    const allocator = std.testing.allocator;
+
+    // The same resolution reached in two runs: requesters met in a different order
+    const first_run =
+        \\# nayr lockfile v1
+        \\
+        \\bullmq@^5.76.8, bullmq@5.77.6:
+        \\  version: 5.77.6
+        \\  resolved: https://registry.npmjs.org/bullmq/-/bullmq-5.77.6.tgz
+        \\
+        \\abbrev@^2.0.0, abbrev@2.0.0, abbrev@^2:
+        \\  version: 2.0.0
+        \\  resolved: https://registry.npmjs.org/abbrev/-/abbrev-2.0.0.tgz
+        \\
+    ;
+
+    const second_run =
+        \\# nayr lockfile v1
+        \\
+        \\abbrev@^2, abbrev@2.0.0, abbrev@^2.0.0:
+        \\  version: 2.0.0
+        \\  resolved: https://registry.npmjs.org/abbrev/-/abbrev-2.0.0.tgz
+        \\
+        \\bullmq@5.77.6, bullmq@^5.76.8:
+        \\  version: 5.77.6
+        \\  resolved: https://registry.npmjs.org/bullmq/-/bullmq-5.77.6.tgz
+        \\
+    ;
+
+    const a = try writeParsed(allocator, first_run);
+    defer allocator.free(a);
+    const b = try writeParsed(allocator, second_run);
+    defer allocator.free(b);
+
+    try std.testing.expectEqualStrings(a, b);
+
+    // Byte order inside each header, and entries ordered by that first pattern
+    const abbrev_at = std.mem.indexOf(u8, a, "\nabbrev@2.0.0, abbrev@^2, abbrev@^2.0.0:\n");
+    const bullmq_at = std.mem.indexOf(u8, a, "\nbullmq@5.77.6, bullmq@^5.76.8:\n");
+    try std.testing.expect(abbrev_at != null);
+    try std.testing.expect(bullmq_at != null);
+    try std.testing.expect(abbrev_at.? < bullmq_at.?);
+}
+
 test "local filesystem path detection" {
     try std.testing.expect(lockfile_types.isLocalFilesystemPath("/home/dev/workspace/pkg"));
     try std.testing.expect(lockfile_types.isLocalFilesystemPath("../lemon-shared"));
