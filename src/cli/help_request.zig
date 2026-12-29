@@ -12,6 +12,7 @@ const std = @import("std");
 const HELP_AWARE_COMMANDS = [_][]const u8{
     "install",
     "i",
+    "check",
     "global",
     "g",
     "add",

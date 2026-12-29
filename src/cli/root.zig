@@ -32,6 +32,7 @@ const login_cmd = @import("login.zig");
 const publish_cmd = @import("publish.zig");
 const global_cmd = @import("global.zig");
 const config_cmd = @import("config.zig");
+const check_cmd = @import("check.zig");
 const help_request = @import("help_request.zig");
 const update_notifier = @import("../util/update_notifier.zig");
 const scripts_mod = @import("../core/scripts.zig");
@@ -173,6 +174,8 @@ pub fn run(allocator: std.mem.Allocator, args: []const []const u8) !void {
 
     if (std.mem.eql(u8, cmd, "install") or std.mem.eql(u8, cmd, "i")) {
         try install_cmd.run(allocator, cmd_args, opts.cwd, &config, writer);
+    } else if (std.mem.eql(u8, cmd, "check")) {
+        try check_cmd.run(allocator, cmd_args, opts.cwd, writer);
     } else if (std.mem.eql(u8, cmd, "global") or std.mem.eql(u8, cmd, "g")) {
         try global_cmd.run(allocator, cmd_args, opts.cwd, &config, writer);
     } else if (std.mem.eql(u8, cmd, "add")) {
@@ -483,6 +486,7 @@ fn printHelp() void {
     const Cmd = struct { name: []const u8, desc: []const u8 };
     const cmds = [_]Cmd{
         .{ .name = "install", .desc = "Install all dependencies" },
+        .{ .name = "check", .desc = "Fail when nayr.lock is missing a package.json dependency" },
         .{ .name = "add <pkg...>", .desc = "Add package(s) to package.json" },
         .{ .name = "remove <pkg...>", .desc = "Remove package(s)" },
         .{ .name = "upgrade [pkg...]", .desc = "Upgrade package(s)" },
@@ -557,6 +561,12 @@ fn printHelp() void {
 
     w.print("  {s}Accepted for Yarn compatibility, no effect: --flat, --ignore-platform, --ignore-engines, --include-optional{s}\n", .{
         dim, reset,
+    }) catch {};
+
+    // Check options
+    w.print("\n{s}Check options{s}\n", .{ bold, reset }) catch {};
+    w.print("  {s}{s:<28}{s}{s}{s}{s}\n", .{
+        yellow, "--linked <pattern>", reset, dim, "Treat matching packages as linked (`@scope/*` or a name; repeatable)", reset,
     }) catch {};
 
     w.print("\n", .{}) catch {};

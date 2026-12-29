@@ -11,13 +11,26 @@ const yarn_v1 = @import("../lockfile/yarn_v1.zig");
 const ws_discovery = @import("../workspace/discovery.zig");
 const output = @import("../util/output.zig");
 const platform = @import("../util/platform.zig");
+const link_pattern = @import("../util/link_pattern.zig");
 const PackageJson = json_util.PackageJson;
 const Lockfile = lockfile_types.Lockfile;
+
+/// Which command asked for the check; it decides how an out-of-sync lockfile is reported.
+pub const CheckCommand = enum {
+    /// `nayr install --frozen-lockfile`.
+    frozen_install,
+    /// `nayr check`.
+    check,
+};
 
 /// Options shared with the resolver for manifest walks.
 pub const CheckOptions = struct {
     production: bool = false,
     ignore_optional: bool = false,
+    /// Extra package-name patterns treated as linked, like entries of the global link registry.
+    /// `nayr check --linked` sets them where the registry is absent (CI); see `util/link_pattern.zig`.
+    linked_patterns: []const []const u8 = &.{},
+    command: CheckCommand = .frozen_install,
 };
 
 pub const FrozenLockfile = struct {
@@ -115,7 +128,7 @@ pub const FrozenLockfile = struct {
         writer: output.Writer,
     ) !void {
         if (lock.entries.len == 0) {
-            try emitError(allocator, writer, "no lockfile found");
+            try emitErrorFor(allocator, writer, "no lockfile found", opts.command);
             return error.FrozenLockfileChanged;
         }
 
@@ -208,12 +221,14 @@ fn checkManifestDeps(
             if (workspace_names.contains(name)) continue;
             if (isWorkspaceRange(range)) continue;
             if (links_map.contains(name)) continue;
+            if (link_pattern.matchesAny(name, opts.linked_patterns)) continue;
 
             const pattern = try std.fmt.allocPrint(allocator, "{s}@{s}", .{ name, range });
             defer allocator.free(pattern);
 
             if (lock.get(pattern) == null) {
-                try FrozenLockfile.failMissingDep(allocator, writer, name, range);
+                try emitErrorFor(allocator, writer, pattern, opts.command);
+                return error.FrozenLockfileChanged;
             }
         }
     }
@@ -226,6 +241,30 @@ fn checkManifestDeps(
 /// @param hint Detail line (e.g. missing pattern); use empty string when none.
 /// @returns Nothing.
 fn emitError(allocator: std.mem.Allocator, writer: output.Writer, hint: []const u8) !void {
+    return emitErrorFor(allocator, writer, hint, .frozen_install);
+}
+
+/// Emits the out-of-sync error worded for the command that ran the check.
+///
+/// @param allocator Scratch allocator for the message body.
+/// @param writer Output sink.
+/// @param hint Detail line (e.g. missing pattern); use empty string when none.
+/// @param command `nayr install --frozen-lockfile` or `nayr check`.
+/// @returns Nothing.
+fn emitErrorFor(allocator: std.mem.Allocator, writer: output.Writer, hint: []const u8, command: CheckCommand) !void {
+    if (command == .check) {
+        const msg = try std.fmt.allocPrint(
+            allocator,
+            "the lockfile does not cover package.json.\n" ++
+                "out of sync: {s}\n" ++
+                "run `nayr install` and commit the lockfile.",
+            .{hint},
+        );
+        defer allocator.free(msg);
+        writer.emit(.{ .err = msg });
+        return;
+    }
+
     const msg = if (hint.len > 0)
         try std.fmt.allocPrint(
             allocator,
