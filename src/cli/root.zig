@@ -32,6 +32,7 @@ const login_cmd = @import("login.zig");
 const publish_cmd = @import("publish.zig");
 const global_cmd = @import("global.zig");
 const config_cmd = @import("config.zig");
+const help_request = @import("help_request.zig");
 const update_notifier = @import("../util/update_notifier.zig");
 const scripts_mod = @import("../core/scripts.zig");
 
@@ -148,6 +149,12 @@ pub fn run(allocator: std.mem.Allocator, args: []const []const u8) !void {
         return;
     }
     if (std.mem.eql(u8, cmd, "--help") or std.mem.eql(u8, cmd, "-h")) {
+        printHelp();
+        return;
+    }
+
+    // `nayr install --help` used to run the install: a built-in command answers --help anywhere in its arguments
+    if (help_request.wantsHelp(cmd, cmd_args)) {
         printHelp();
         return;
     }
@@ -442,6 +449,7 @@ fn shouldRunUpdateNotifier(remaining: []const []const u8) bool {
     const cmd = remaining[0];
     if (std.mem.eql(u8, cmd, "--version") or std.mem.eql(u8, cmd, "-v")) return false;
     if (std.mem.eql(u8, cmd, "--help") or std.mem.eql(u8, cmd, "-h")) return false;
+    if (help_request.wantsHelp(cmd, remaining[1..])) return false;
     if (std.mem.eql(u8, cmd, "__update-check")) return false;
     return true;
 }
@@ -526,6 +534,30 @@ fn printHelp() void {
             yellow, opt.flag, reset, dim, opt.desc, reset,
         }) catch {};
     }
+
+    // Install options (also accepted as bare flags: `nayr --frozen-lockfile`)
+    w.print("\n{s}Install options{s}\n", .{ bold, reset }) catch {};
+
+    const install_opts = [_]Opt{
+        .{ .flag = "--frozen-lockfile", .desc = "Fail instead of changing the lockfile" },
+        .{ .flag = "--no-frozen-lockfile", .desc = "Allow lockfile changes (default)" },
+        .{ .flag = "--production / --prod", .desc = "Skip devDependencies" },
+        .{ .flag = "--ignore-optional", .desc = "Skip optionalDependencies" },
+        .{ .flag = "--ignore-scripts", .desc = "Do not run lifecycle scripts" },
+        .{ .flag = "--skip-links", .desc = "Skip nayr-linked and git-based packages" },
+        .{ .flag = "--force", .desc = "Re-resolve and reinstall, ignoring the up-to-date check" },
+        .{ .flag = "--check-files", .desc = "Reinstall instead of trusting the up-to-date check" },
+        .{ .flag = "--concurrency=<n>", .desc = "Parallel resolve and fetch workers (default 8)" },
+    };
+    for (install_opts) |opt| {
+        w.print("  {s}{s:<28}{s}{s}{s}{s}\n", .{
+            yellow, opt.flag, reset, dim, opt.desc, reset,
+        }) catch {};
+    }
+
+    w.print("  {s}Accepted for Yarn compatibility, no effect: --flat, --ignore-platform, --ignore-engines, --include-optional{s}\n", .{
+        dim, reset,
+    }) catch {};
 
     w.print("\n", .{}) catch {};
 }
