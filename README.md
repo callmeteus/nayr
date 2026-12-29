@@ -114,11 +114,19 @@ nayr check                # fail when the lockfile misses a package.json depende
 nayr install --help       # help works after any built-in command, too
 ```
 
-`nayr check` is the offline half of `--frozen-lockfile`: it reads `package.json` (root and workspaces) and the lockfile, and fails when a declared dependency has no entry. Packages in the global link registry are skipped, as `nayr install` does. In CI, where that registry does not exist, mark the packages every real install links with `--linked`:
+`nayr check` is the offline half of `--frozen-lockfile`: it reads `package.json` (root and workspaces) and the lockfile, and fails when a declared dependency has no entry. Packages in the global link registry are not looked up in the lockfile, as `nayr install` does. In CI, where that registry does not exist, mark the packages every real install links with `--linked`:
 
 ```sh
 nayr check --linked '@my-org/*' --linked some-linked-package
 ```
+
+A linked package never gets its own lockfile entry, but `nayr install` writes its runtime dependencies (`dependencies` and `optionalDependencies`) into the consumer's lockfile. When `nayr check` knows where the checkout is, it reads that `package.json` and fails when one of those ranges is missing, naming the linked package that needs it. Locally the checkout comes from the link registry; in CI, check out the linked package and pass its folder with `--linked-dir`:
+
+```sh
+nayr check --linked-dir ../my-core --linked '@my-org/*'
+```
+
+A package matched only by `--linked` has no folder, so its dependencies stay unchecked.
 
 ### Workspaces
 
