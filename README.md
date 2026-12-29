@@ -110,6 +110,14 @@ nayr build                # shorthand - catch-all for scripts
 nayr why lodash           # explain why a package is installed
 nayr licenses list        # list all package licenses
 nayr audit                # security audit
+nayr check                # fail when the lockfile misses a package.json dependency (no network)
+nayr install --help       # help works after any built-in command, too
+```
+
+`nayr check` is the offline half of `--frozen-lockfile`: it reads `package.json` (root and workspaces) and the lockfile, and fails when a declared dependency has no entry. Packages in the global link registry are skipped, as `nayr install` does. In CI, where that registry does not exist, mark the packages every real install links with `--linked`:
+
+```sh
+nayr check --linked '@my-org/*' --linked some-linked-package
 ```
 
 ### Workspaces
@@ -128,6 +136,8 @@ nayr unlink                # unregister the current package
 nayr unlink my-package     # remove a specific registration
 nayr autolink              # auto-link all registered packages
 ```
+
+`nayr install` also registers a package whose name matches `[links]` in `.nayrrc`, but it never takes over a registration that already points at another checkout of the same package: installing in a clone or a git worktree leaves the link where it was and says so. Run `nayr link` in the copy when you want the link to move.
 
 ### Global packages
 
