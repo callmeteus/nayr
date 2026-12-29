@@ -69,6 +69,8 @@ pub fn main() !void {
             stderr.print("{s}error{s} {s}\n", .{ red_bold, reset, m }) catch {};
         } else if (err == error.RegistryError) {
             // The resolver already printed the per-package error line; no extra noise.
+        } else if (err == error.LockfileOutOfSync or err == error.InvalidArgument) {
+            // `nayr check` already printed what is out of sync or which argument is wrong.
         } else {
             stderr.print("{s}error{s} {s}\n", .{ red_bold, reset, @errorName(err) }) catch {};
         }

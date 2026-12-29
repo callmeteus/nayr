@@ -21,6 +21,7 @@ const platform = @import("../util/platform.zig");
 const output = @import("../util/output.zig");
 const config_types = @import("../config/types.zig");
 const link_cmd = @import("link.zig");
+const link_pattern = @import("../util/link_pattern.zig");
 const Config = config_types.Config;
 
 // ============================================================================
@@ -91,14 +92,17 @@ pub fn run(
 
     // Auto-register this package (and its workspace packages) as global links
     // if their names match any pattern in `.nayrrc [links]`.
+    // A registration that already points at another checkout of the package is
+    // kept (`.keep_existing`): installing in a worktree or a copy must not move
+    // the link every other repo resolves. `nayr link` still moves it on purpose.
     if (config.auto_link_patterns.len > 0) {
         // Root package.
         if (json_util.parseFile(allocator, pkg_json_path)) |manifest_val| {
             var manifest = manifest_val;
             defer manifest.deinit(allocator);
             if (manifest.name) |name| {
-                if (matchesAutoLinkPattern(name, config.auto_link_patterns)) {
-                    link_cmd.registerPackage(allocator, name, cwd, writer) catch {};
+                if (link_pattern.matchesAny(name, config.auto_link_patterns)) {
+                    link_cmd.registerPackage(allocator, name, cwd, .keep_existing, writer) catch {};
                 }
             }
         } else |_| {}
@@ -118,8 +122,8 @@ pub fn run(
         }
         for (workspaces_early) |ws| {
             const ws_name = ws.manifest.name orelse continue;
-            if (matchesAutoLinkPattern(ws_name, config.auto_link_patterns)) {
-                link_cmd.registerPackage(allocator, ws_name, ws.path, writer) catch {};
+            if (link_pattern.matchesAny(ws_name, config.auto_link_patterns)) {
+                link_cmd.registerPackage(allocator, ws_name, ws.path, .keep_existing, writer) catch {};
             }
         }
     }
@@ -351,29 +355,6 @@ pub fn run(
     );
     defer allocator.free(summary);
     writer.emit(.{ .done = .{ .elapsed_ms = elapsed, .summary = summary } });
-}
-
-// ============================================================================
-// Helpers
-// ============================================================================
-
-/// Returns true when `pkg_name` matches any of the auto-link glob patterns.
-///
-/// Supported pattern forms:
-///   `@scope/*`  - matches any package under that scope
-///   `@scope/x`  - exact match (degenerate case, same as a literal name)
-fn matchesAutoLinkPattern(pkg_name: []const u8, patterns: []const []const u8) bool {
-    for (patterns) |pat| {
-        // Wildcard: "@scope/*" matches any "@scope/<anything>"
-        if (std.mem.endsWith(u8, pat, "/*")) {
-            const prefix = pat[0 .. pat.len - 1]; // "@scope/"
-            if (std.mem.startsWith(u8, pkg_name, prefix)) return true;
-        } else {
-            // Exact match.
-            if (std.mem.eql(u8, pkg_name, pat)) return true;
-        }
-    }
-    return false;
 }
 
 // ============================================================================

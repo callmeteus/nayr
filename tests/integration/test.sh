@@ -183,6 +183,27 @@ if should_run "version"; then
     fi
 fi
 
+if should_run "subcommand-help"; then
+    # `nayr install --help` used to run a real install (and register global links)
+    tmpd="$(copy_fixture simple)"
+    nayr_run out ec "$tmpd" install --help
+    assert_exit "0" "$ec" "install --help: exits 0"
+
+    if echo "$out" | grep -q "Install options"; then
+        pass "install --help: prints the help"
+    else
+        fail "install --help: prints the help" "got: $out"
+    fi
+
+    if [ ! -d "$tmpd/node_modules" ] && [ ! -f "$tmpd/nayr.lock" ]; then
+        pass "install --help: installs nothing"
+    else
+        fail "install --help: installs nothing" "node_modules or nayr.lock was created"
+    fi
+
+    rm -rf "$tmpd"
+fi
+
 # ---------------------------------------------------------------------------
 # Section: error messages
 # ---------------------------------------------------------------------------
@@ -322,6 +343,30 @@ if should_run "install-idempotent"; then
         pass "install idempotent: second install exits 0"
     else
         fail "install idempotent: second install exits 0" "exit=$second_ec"
+    fi
+
+    rm -rf "$tmpd"
+fi
+
+if should_run "check"; then
+    # `nayr check` passes right after an install and fails once package.json gains an unlocked dependency
+    tmpd="$(mktemp -d)"
+    cp "$FIXTURES_DIR/simple/package.json" "$tmpd/"
+
+    nayr_run _out _ec "$tmpd" install
+    nayr_run out ec "$tmpd" check
+    assert_exit "0" "$ec" "check: lockfile from install covers package.json"
+
+    sed 's/"ms": "\^2.1.3"/"ms": "^2.1.3",\n    "debug": "^4.3.4"/' "$tmpd/package.json" > "$tmpd/package.next.json"
+    mv "$tmpd/package.next.json" "$tmpd/package.json"
+
+    nayr_run out ec "$tmpd" check
+    assert_exit "1" "$ec" "check: new dependency without lockfile entry"
+
+    if echo "$out" | grep -q "out of sync: debug@\^4.3.4"; then
+        pass "check: names the dependency that is out of sync"
+    else
+        fail "check: names the dependency that is out of sync" "got: $out"
     fi
 
     rm -rf "$tmpd"

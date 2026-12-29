@@ -32,6 +32,8 @@ const login_cmd = @import("login.zig");
 const publish_cmd = @import("publish.zig");
 const global_cmd = @import("global.zig");
 const config_cmd = @import("config.zig");
+const check_cmd = @import("check.zig");
+const help_request = @import("help_request.zig");
 const update_notifier = @import("../util/update_notifier.zig");
 const scripts_mod = @import("../core/scripts.zig");
 
@@ -83,10 +85,10 @@ fn resolveUserCwd(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
     if (std.fs.path.isAbsolute(path)) {
         var dir = try std.fs.openDirAbsolute(path, .{});
         defer dir.close();
-        return try dir.realpathAlloc(allocator, ".");
+        return dir.realpathAlloc(allocator, ".");
     }
 
-    return try std.fs.cwd().realpathAlloc(allocator, path);
+    return std.fs.cwd().realpathAlloc(allocator, path);
 }
 
 // ============================================================================
@@ -152,6 +154,12 @@ pub fn run(allocator: std.mem.Allocator, args: []const []const u8) !void {
         return;
     }
 
+    // `nayr install --help` used to run the install: a built-in command answers --help anywhere in its arguments
+    if (help_request.wantsHelp(cmd, cmd_args)) {
+        printHelp();
+        return;
+    }
+
     // Print banner for all other commands.
     output.printBanner(opts.format, opts.silent);
 
@@ -166,6 +174,8 @@ pub fn run(allocator: std.mem.Allocator, args: []const []const u8) !void {
 
     if (std.mem.eql(u8, cmd, "install") or std.mem.eql(u8, cmd, "i")) {
         try install_cmd.run(allocator, cmd_args, opts.cwd, &config, writer);
+    } else if (std.mem.eql(u8, cmd, "check")) {
+        try check_cmd.run(allocator, cmd_args, opts.cwd, writer);
     } else if (std.mem.eql(u8, cmd, "global") or std.mem.eql(u8, cmd, "g")) {
         try global_cmd.run(allocator, cmd_args, opts.cwd, &config, writer);
     } else if (std.mem.eql(u8, cmd, "add")) {
@@ -442,6 +452,7 @@ fn shouldRunUpdateNotifier(remaining: []const []const u8) bool {
     const cmd = remaining[0];
     if (std.mem.eql(u8, cmd, "--version") or std.mem.eql(u8, cmd, "-v")) return false;
     if (std.mem.eql(u8, cmd, "--help") or std.mem.eql(u8, cmd, "-h")) return false;
+    if (help_request.wantsHelp(cmd, remaining[1..])) return false;
     if (std.mem.eql(u8, cmd, "__update-check")) return false;
     return true;
 }
@@ -475,6 +486,7 @@ fn printHelp() void {
     const Cmd = struct { name: []const u8, desc: []const u8 };
     const cmds = [_]Cmd{
         .{ .name = "install", .desc = "Install all dependencies" },
+        .{ .name = "check", .desc = "Fail when nayr.lock is missing a package.json dependency" },
         .{ .name = "add <pkg...>", .desc = "Add package(s) to package.json" },
         .{ .name = "remove <pkg...>", .desc = "Remove package(s)" },
         .{ .name = "upgrade [pkg...]", .desc = "Upgrade package(s)" },
@@ -526,6 +538,36 @@ fn printHelp() void {
             yellow, opt.flag, reset, dim, opt.desc, reset,
         }) catch {};
     }
+
+    // Install options (also accepted as bare flags: `nayr --frozen-lockfile`)
+    w.print("\n{s}Install options{s}\n", .{ bold, reset }) catch {};
+
+    const install_opts = [_]Opt{
+        .{ .flag = "--frozen-lockfile", .desc = "Fail instead of changing the lockfile" },
+        .{ .flag = "--no-frozen-lockfile", .desc = "Allow lockfile changes (default)" },
+        .{ .flag = "--production / --prod", .desc = "Skip devDependencies" },
+        .{ .flag = "--ignore-optional", .desc = "Skip optionalDependencies" },
+        .{ .flag = "--ignore-scripts", .desc = "Do not run lifecycle scripts" },
+        .{ .flag = "--skip-links", .desc = "Skip nayr-linked and git-based packages" },
+        .{ .flag = "--force", .desc = "Re-resolve and reinstall, ignoring the up-to-date check" },
+        .{ .flag = "--check-files", .desc = "Reinstall instead of trusting the up-to-date check" },
+        .{ .flag = "--concurrency=<n>", .desc = "Parallel resolve and fetch workers (default 8)" },
+    };
+    for (install_opts) |opt| {
+        w.print("  {s}{s:<28}{s}{s}{s}{s}\n", .{
+            yellow, opt.flag, reset, dim, opt.desc, reset,
+        }) catch {};
+    }
+
+    w.print("  {s}Accepted for Yarn compatibility, no effect: --flat, --ignore-platform, --ignore-engines, --include-optional{s}\n", .{
+        dim, reset,
+    }) catch {};
+
+    // Check options
+    w.print("\n{s}Check options{s}\n", .{ bold, reset }) catch {};
+    w.print("  {s}{s:<28}{s}{s}{s}{s}\n", .{
+        yellow, "--linked <pattern>", reset, dim, "Treat matching packages as linked (`@scope/*` or a name; repeatable)", reset,
+    }) catch {};
 
     w.print("\n", .{}) catch {};
 }

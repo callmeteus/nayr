@@ -251,17 +251,29 @@ const NayrParser = struct {
         return entry;
     }
 
+    /// Reads an entry header: the patterns joined by ", " and ending with ":".
+    ///
+    /// The header is the whole line minus its last ":". Git and URL patterns carry ":"
+    /// inside (`pkg@git+https://host/repo.git`), so stopping at the first ":" cut them
+    /// to `pkg@git+https`: git dependencies never matched the lockfile, and the truncated
+    /// pattern was written back on the next install.
+    ///
+    /// @returns The patterns of the entry, in header order.
     fn parsePatternHeader(self: *NayrParser) ![]const []const u8 {
         var pats = std.ArrayList([]const u8).init(self.allocator);
-        while (!self.atEnd() and self.src[self.pos] != ':' and self.src[self.pos] != '\n') {
-            self.skipInlineSpace();
-            const tok = self.readUntilAny(&[_]u8{ ',', ':', '\n' });
+        var header = self.readUntilEol();
+        self.skipToEndOfLine();
+
+        if (std.mem.endsWith(u8, header, ":")) {
+            header = header[0 .. header.len - 1];
+        }
+
+        var it = std.mem.splitSequence(u8, header, ", ");
+        while (it.next()) |tok| {
             const trimmed = std.mem.trim(u8, tok, " \t");
             if (trimmed.len > 0) try pats.append(try self.allocator.dupe(u8, trimmed));
-            if (!self.atEnd() and self.src[self.pos] == ',') self.pos += 1;
         }
-        if (!self.atEnd() and self.src[self.pos] == ':') self.pos += 1;
-        self.skipToEndOfLine();
+
         return pats.toOwnedSlice();
     }
 
@@ -312,15 +324,6 @@ const NayrParser = struct {
     fn readUntil(self: *NayrParser, stop: u8) []const u8 {
         const start = self.pos;
         while (self.pos < self.src.len and self.src[self.pos] != stop and self.src[self.pos] != '\n') self.pos += 1;
-        return self.src[start..self.pos];
-    }
-
-    fn readUntilAny(self: *NayrParser, stops: []const u8) []const u8 {
-        const start = self.pos;
-        while (self.pos < self.src.len) {
-            for (stops) |s| if (self.src[self.pos] == s) return self.src[start..self.pos];
-            self.pos += 1;
-        }
         return self.src[start..self.pos];
     }
 

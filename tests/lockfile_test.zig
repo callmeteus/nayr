@@ -77,6 +77,73 @@ test "nayr format: round-trip" {
     );
 }
 
+test "nayr format: git and URL patterns keep everything after the scheme" {
+    const allocator = std.testing.allocator;
+
+    // Headers written by nayr itself: the second pattern carries "https:" inside it
+    const src =
+        \\# nayr lockfile v1
+        \\
+        \\@lemon/debug@https://github.com/even7hq/lemon-debug.git#44875e74de1ca1c20da24257e9762942c2871845, @lemon/debug@git+https://github.com/even7hq/lemon-debug.git:
+        \\  version: https://github.com/even7hq/lemon-debug.git#44875e74de1ca1c20da24257e9762942c2871845
+        \\  resolved: git+https://github.com/even7hq/lemon-debug.git
+        \\
+        \\lodash@^4.17.21:
+        \\  version: 4.17.21
+        \\  resolved: https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz
+        \\
+    ;
+
+    var lock = try nayr_fmt.parseSlice(allocator, src);
+    defer lock.deinit(allocator);
+
+    try std.testing.expectEqual(@as(usize, 2), lock.entries.len);
+    try std.testing.expectEqual(@as(usize, 2), lock.entries[0].patterns.len);
+    try std.testing.expectEqualStrings(
+        "@lemon/debug@git+https://github.com/even7hq/lemon-debug.git",
+        lock.entries[0].patterns[1],
+    );
+
+    // The lookup the frozen-lockfile check and the resolver do for a git dependency
+    const entry = lock.get("@lemon/debug@git+https://github.com/even7hq/lemon-debug.git");
+    try std.testing.expect(entry != null);
+    try std.testing.expectEqualStrings("git+https://github.com/even7hq/lemon-debug.git", entry.?.resolved);
+    try std.testing.expect(lock.get("lodash@^4.17.21") != null);
+
+    // The truncated pattern older parsers produced is not a key
+    try std.testing.expect(lock.get("@lemon/debug@https") == null);
+}
+
+test "nayr format: git patterns survive a write and parse round-trip" {
+    const allocator = std.testing.allocator;
+
+    const src =
+        \\# nayr lockfile v1
+        \\
+        \\@lemon/debug@git+https://github.com/even7hq/lemon-debug.git:
+        \\  version: https://github.com/even7hq/lemon-debug.git#44875e74de1ca1c20da24257e9762942c2871845
+        \\  resolved: git+https://github.com/even7hq/lemon-debug.git
+        \\
+    ;
+
+    var lock = try nayr_fmt.parseSlice(allocator, src);
+    defer lock.deinit(allocator);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realpathAlloc(allocator, ".");
+    defer allocator.free(dir);
+    const path = try std.fs.path.join(allocator, &.{ dir, "nayr.lock" });
+    defer allocator.free(path);
+
+    try nayr_fmt.writeFile(&lock, path, allocator);
+
+    var again = try nayr_fmt.parseFile(allocator, path);
+    defer again.deinit(allocator);
+
+    try std.testing.expect(again.get("@lemon/debug@git+https://github.com/even7hq/lemon-debug.git") != null);
+}
+
 test "local filesystem path detection" {
     try std.testing.expect(lockfile_types.isLocalFilesystemPath("/home/dev/workspace/pkg"));
     try std.testing.expect(lockfile_types.isLocalFilesystemPath("../lemon-shared"));
